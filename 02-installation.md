@@ -3,12 +3,11 @@
 ## Quick Install (via apt — Debian/Ubuntu)
 
 ```bash
-# Import the GPG key
-wget -q -O /tmp/metamanager.key https://apt.richardkentgates.com/key.gpg
-sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/metamanager.gpg /tmp/metamanager.key
+# Download the binary keyring (do NOT pipe through gpg --dearmor)
+sudo wget -q -O /usr/share/keyrings/gcm-repo-key.gpg https://apt.richardkentgates.com/gcm-repo-key.gpg
 
 # Add the apt repository
-echo "deb [signed-by=/usr/share/keyrings/metamanager.gpg] https://apt.richardkentgates.com stable main" | sudo tee /etc/apt/sources.list.d/metamanager.list
+echo "deb [signed-by=/usr/share/keyrings/gcm-repo-key.gpg] https://apt.richardkentgates.com stable main" | sudo tee /etc/apt/sources.list.d/metamanager.list
 
 # Install
 sudo apt update && sudo apt install metamanager
@@ -18,7 +17,7 @@ sudo apt update && sudo apt install metamanager
 
 ```bash
 # Import the GPG key
-sudo wget -q -O /etc/pki/rpm-gpg/RPM-GPG-KEY-metamanager https://apt.richardkentgates.com/key.gpg
+sudo wget -q -O /etc/pki/rpm-gpg/RPM-GPG-KEY-metamanager https://apt.richardkentgates.com/gcm-repo-key.gpg
 
 # Add the repository
 sudo tee /etc/yum.repos.d/metamanager.repo <<EOF
