@@ -1,0 +1,140 @@
+<!-- ── Overview ── -->
+<section id="overview">
+    <h2>What is Metamanager</h2>
+    <p class="section-lead">
+        Metamanager is a two-layer metadata management system for WordPress.
+        The plugin handles structured data, SEO, and media management from the dashboard.
+        The OS daemons handle compression and file metadata outside PHP.
+    </p>
+    <div class="layer-grid">
+        <div class="layer-card layer-web">
+            <div class="layer-title">WordPress Plugin</div>
+            <h3>Web &amp; SEO Layer</h3>
+            <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">Works on any host — no daemons required for web/SEO features.</p>
+            <ul>
+                <li>Schema.org JSON-LD (20+ types)</li>
+                <li>XML &amp; HTML sitemaps</li>
+                <li>Open Graph &amp; Twitter cards</li>
+                <li>SEO titles &amp; descriptions</li>
+                <li>Custom post types (Event, Service, HowTo, FAQ)</li>
+                <li>Robots.txt, link checker, business profile</li>
+            </ul>
+            <p style="margin-top:12px"><a href="https://mm-plugin.richardkentgates.com" class="btn btn-outline">Plugin Details →</a></p>
+        </div>
+        <div class="layer-card layer-media">
+            <div class="layer-title">OS Daemons</div>
+            <h3>Media Processing Layer</h3>
+            <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">Requires the daemon package. Runs outside PHP so WordPress never blocks.</p>
+            <ul>
+                <li>Lossless compression (jpegtran, optipng, cwebp, avifenc)</li>
+                <li>WebP generation (dedicated daemon)</li>
+                <li>File metadata (EXIF/IPTC/XMP/ID3/QuickTime/Vorbis)</li>
+                <li>Geolocation automations (Google Geocoding API)</li>
+                <li>Bidirectional sync (file ↔ WordPress)</li>
+            </ul>
+        </div>
+    </div>
+</section>
+
+<!-- ── Architecture ── -->
+<section id="architecture">
+    <h2>Architecture</h2>
+    <p class="section-lead">PHP coordinates, OS executes. Jobs are stored in three database tables. Daemons poll the database and process jobs.</p>
+
+    <table>
+        <thead><tr><th>Component</th><th>Role</th></tr></thead>
+        <tbody>
+            <tr><td><strong>WordPress Plugin</strong></td><td>Dashboard UI, schema output, SEO, job submission. Works standalone for web/SEO features.</td></tr>
+            <tr><td><strong>Compress Daemon</strong></td><td>Lossless JPEG (jpegtran), PNG (optipng), WebP (cwebp), AVIF (avifenc), video remux (ffmpeg).</td></tr>
+            <tr><td><strong>Meta Daemon</strong></td><td>Reads embedded tags (ExifTool), writes WordPress values back to files. Bidirectional sync.</td></tr>
+            <tr><td><strong>WebP Daemon</strong></td><td>Generates WebP copies via cwebp (quality 80). Registers as WordPress attachments.</td></tr>
+        </tbody>
+    </table>
+
+    <h3>Job Queue (Database)</h3>
+    <p>Jobs are stored in three database tables. Daemons poll every 60 seconds.</p>
+    <table>
+        <thead><tr><th>Table</th><th>Queue</th><th>Daemon</th></tr></thead>
+        <tbody>
+            <tr><td><code>wp_mm_webp_queue</code></td><td>WebP generation</td><td>metamanager-webp-daemon</td></tr>
+            <tr><td><code>wp_mm_compress_queue</code></td><td>Lossless compression</td><td>metamanager-compress-daemon</td></tr>
+            <tr><td><code>wp_mm_meta_queue</code></td><td>Metadata embedding</td><td>metamanager-meta-daemon</td></tr>
+        </tbody>
+    </table>
+
+    <h3>Why OS daemons?</h3>
+    <p>PHP cannot do lossless compression or call ExifTool safely in a request path. Metamanager writes a small JSON job entry on upload or scan. The daemon picks it up and processes it outside the request lifecycle. WordPress never blocks.</p>
+</section>
+
+<!-- ── Daemons ── -->
+<section id="daemons">
+    <h2>Daemons</h2>
+
+    <h3>Compress Daemon</h3>
+    <p>Watches the compress queue via database polling. Delegates to format-specific tools. Files only replaced if result is strictly smaller.</p>
+    <ul>
+        <li>JPEG — <code>jpegtran</code> (lossless optimization)</li>
+        <li>PNG — <code>optipng</code> (lossless deflate)</li>
+        <li>WebP — <code>cwebp -lossless</code></li>
+        <li>AVIF — <code>avifenc</code></li>
+        <li>Video — <code>ffmpeg -c copy</code> (container remux)</li>
+    </ul>
+
+    <h3>Meta Daemon</h3>
+    <p>Reads embedded tags from media files on import, writes WordPress field values back into files after edits. Handles all supported formats via ExifTool.</p>
+    <ul>
+        <li>Import: reads EXIF, IPTC, XMP, ID3, QuickTime, Vorbis</li>
+        <li>Embed: writes WordPress fields back into files</li>
+        <li>Geocode: reverse-geocodes GPS to City/State/Country</li>
+        <li>Write-back verification: re-reads file to confirm values</li>
+    </ul>
+
+    <h3>WebP Daemon</h3>
+    <p>Generates WebP copies of JPEG/PNG uploads via <code>cwebp</code> (quality 80). Registers each WebP as a WordPress attachment and cascades metadata embedding.</p>
+    <ul>
+        <li>Own queue: <code>wp_mm_webp_queue</code></li>
+        <li>Full-size only: one WebP job per image; WordPress generates all sizes</li>
+        <li>Own status: dashboard tab shows WebP queue counts and daemon health</li>
+    </ul>
+
+    <h3>Supported Formats</h3>
+    <table>
+        <thead><tr><th>Category</th><th>Formats</th><th>Write</th></tr></thead>
+        <tbody>
+            <tr><td>Images</td><td>JPEG, PNG, WebP, AVIF, GIF, TIFF</td><td>EXIF+IPTC+XMP</td></tr>
+            <tr><td>Video</td><td>MP4, QuickTime, 3GPP</td><td>QuickTime+XMP</td></tr>
+            <tr><td>Audio</td><td>MP3, MP4/M4A, FLAC, AIFF</td><td>ID3/QuickTime/Vorbis+XMP</td></tr>
+            <tr><td>Limited</td><td>AVI, WMV, WMA, WAV, PDF</td><td>XMP only</td></tr>
+            <tr><td>Read-only</td><td>MKV, WebM, OGV, OGG</td><td>Import only</td></tr>
+        </tbody>
+    </table>
+</section>
+
+<!-- ── Installation ── -->
+<section id="installation">
+    <h2>Installation</h2>
+
+    <h3>1. Install the daemon package</h3>
+    <pre><code>sudo apt install metamanager</code></pre>
+
+    <h3>2. Install the WordPress plugin</h3>
+    <pre><code>wp plugin install metamanager --activate</code></pre>
+
+    <h3>3. Verify daemons</h3>
+    <pre><code>systemctl status metamanager-compress-daemon
+systemctl status metamanager-meta-daemon
+systemctl status metamanager-webp-daemon</code></pre>
+
+    <h3>Requirements</h3>
+    <ul>
+        <li>WordPress 6.2+, PHP 8.0+</li>
+        <li>Debian/Ubuntu (for daemon package)</li>
+    </ul>
+
+    <h3>Links</h3>
+    <div class="hero-actions">
+        <a href="https://mm-plugin.richardkentgates.com" class="btn btn-primary">Plugin Details →</a>
+        <a href="https://github.com/richardkentgates/metamanager" class="btn btn-outline" target="_blank" rel="noopener">Daemons GitHub ↗</a>
+        <a href="https://github.com/richardkentgates/metamanager-plugin" class="btn btn-outline" target="_blank" rel="noopener">Plugin GitHub ↗</a>
+    </div>
+</section>
