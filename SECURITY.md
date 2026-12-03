@@ -39,7 +39,7 @@ Metamanager's attack surface to be aware of:
 The `wp-content/metamanager-jobs/` directory contains only PID files and status JSONs. Job data lives in the database. Each directory has an `.htaccess` with `Deny from all` to prevent direct HTTP access. Ensure your web server honours `.htaccess` files.
 
 ### Shell daemon execution
-The daemons run under systemd as the web-server user detected at install time by `metamanager-install.sh` (e.g. `www-data` on Debian/Ubuntu, `wordpress` or `apache` on RHEL/AlmaLinux/Rocky). They execute `jpegtran`, `optipng`, `cwebp`, `ffmpeg`, and `exiftool` with arguments derived from the job row. File paths in job files are written by PHP (which sanitises input) and are not user-controllable from the public web. The service files include `NoNewPrivileges=true`.
+The daemons run under systemd as the web-server user detected at install time by `metamanager-install.sh` (e.g. `www-data` on Debian/Ubuntu, `wordpress` or `apache` on RHEL/AlmaLinux/Rocky). They execute `jpegtran`, `optipng`, `cwebp`, `ffmpeg`, and `exiftool` with arguments derived from the job row. File paths in job rows are written by PHP (which sanitises input) and are not user-controllable from the public web. The service files include `NoNewPrivileges=true`.
 
 ### WordPress plugin surface
 
