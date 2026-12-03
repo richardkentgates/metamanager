@@ -39,7 +39,7 @@ Written by the plugin as one JSON object per file. Filename pattern
 Jobs are identified by DB row ID. The `file_path` column stores the absolute path to the media file.
 ```
 
-into `compress/` for `job_type: "compression"` and into `meta/` for
+into `wp_mm_compress_queue` for `job_type: "compression"` and into `wp_mm_meta_queue` for
 `job_type: "metadata"` and `job_type: "import"`.
 
 ### Envelope — exact keys written by the producer
@@ -100,7 +100,7 @@ string), `DateCreated`, `Rating`, `City`, `State`, `Country`.
 
 ## Job Types
 
-### 1. Compression Job (`compress/`, `job_type: "compression"`)
+### 1. Compression Job (`wp_mm_compress_queue`, `job_type: "compression"`)
 
 ```json
 {
@@ -133,7 +133,7 @@ Tool invocation (as run; all under `timeout 120`):
 | mp4 m4v mov avi mkv wmv webm ogv 3gp 3gpp 3g2 3gpp2 ts mts m2ts flv | `ffmpeg -y -v quiet -i <file> -c copy -map_metadata 0 -movflags +faststart <out>` (remux; if ffmpeg absent → skipped, completed) | only if smaller |
 | anything else | unsupported — skipped, completed | n/a |
 
-### 1b. WebP Generation Job (`compress/`, `job_type: "webp"`)
+### 1b. WebP Generation Job (`wp_mm_webp_queue`, `job_type: "webp"`)
 
 Queued alongside compression jobs for JPEG/PNG images at upload time
 (`MM_Job_Queue::on_upload` queues `compress+webp` for images) and by
@@ -156,7 +156,7 @@ Queued alongside compression jobs for JPEG/PNG images at upload time
 
 Consumed keys: `file_path`, `attachment_id`, `size`. Tool: `cwebp -quiet -q 80 -o <file>.webp -- <file>`. After generation: `exiftool -tagsFromFile <original>` copies metadata to the WebP; permissions matched to original. Result includes `webp_path` key. The plugin registers the WebP as a WP attachment with post meta copied from the original (`mm_register_webp_attachment`).
 
-### 2. Metadata Embedding Job (`meta/`, `job_type: "metadata"`)
+### 2. Metadata Embedding Job (`wp_mm_meta_queue`, `job_type: "metadata"`)
 
 ```json
 {
@@ -197,7 +197,7 @@ Format categories (by file extension) and the tags actually written:
 | xmp_only | avi wav wmv wma pdf | All fields → XMP namespace only (`-XMP:Title`, `-XMP:Creator`, `-XMP:Rights`, `-XMP:Description`, `-XMP:Publisher`, `-XMP:WebStatement`, `-XMP:Headline`, `-XMP:Credit`, `-XMP:DateCreated`, `-XMP:Rating`, `-XMP:City`, `-XMP:State`, `-XMP:Country`); `Keywords`→`-XMP:Subject+=` |
 | read-only | mkv webm ogv | Nothing written — completes with `Read-only format — metadata embedding skipped` |
 
-### 3. Import Job (`meta/`, `job_type: "import"`)
+### 3. Import Job (`wp_mm_meta_queue`, `job_type: "import"`)
 
 Queued by the plugin to read embedded tags from a file (fresh-upload import and
 post-write-back verification). Same envelope; `metadata` rides along but is not

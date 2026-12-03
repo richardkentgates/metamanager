@@ -144,7 +144,7 @@ gated process is working:
 - `/var/lib/gcm/busy/{backup,maint,update,scan,restore}` exists → wait
 - MXRoute queue non-empty (read from the queue DB via `wp mxroute queue count` — never a status file) → wait
 
-**Receiving is never prevented** — job files keep arriving while the gate
+**Receiving is never prevented** — job rows keep arriving while the gate
 waits; queued jobs stay in place and are processed when the gate clears.
 The daemon blocks (`gate_wait_for_turn`) rather than skipping or dropping
 work. Do not change this to skip queued jobs.

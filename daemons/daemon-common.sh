@@ -64,10 +64,10 @@ setup_pid_file() {
     trap 'rm -f "${PID_FILE}" "${STATUS_FILE}"' EXIT
 }
 
-# --- Write a result JSON file for WP-Cron to pick up ---
+# --- Mark job as completed or failed in the database ---
 # Writes to a .tmp file first, then atomically renames to .json so the
-# PHP cron handler never reads a partially-written result file.
-# Usage: write_result <tmpfile> <status> <message> [bytes_before] [bytes_after]
+# Atomic claim prevents double-processing.
+# Usage: finish_job_db <job_type> <job_id> <status> [message]
 write_result() {
     local job_type="$1"
     local job_id="$2"
@@ -103,7 +103,7 @@ mxroute_pending_count() {
 # process is working — the GCM busy scopes: backup, the OS maintenance
 # window (maint), a standalone update (update), a standalone security scan
 # (scan), or restore — or MXRoute Mailer has queued mail. Uninstalled
-# software = idle — move on without it. Queued job files stay in place and
+# software = idle — move on without it. Queued job rows stay in place and
 # are processed when the gate clears.
 gate_allows_processing() {
     local f
