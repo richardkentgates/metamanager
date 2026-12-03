@@ -55,11 +55,11 @@ The only exception is temporary testing during active development sessions, wher
 
 Daemon updates are handled by OS apt (root context), not the plugin. The `gcm-maintenance` timer runs `apt-get dist-upgrade` daily as root (inside GCM's OS maintenance window). The server's apt channel (test/stable) — configured in GCM — determines which daemon version apt installs.
 
-The plugin's `MM_Daemon_Updater` only reads the VERSION file for dashboard display. It does not trigger updates.
+The plugin's `MM_Status` reads the VERSION file for dashboard display. It does not trigger updates.
 
 ## VERSION File
 
-The `VERSION` file is the single source of truth for the installed daemon version. The plugin reads it via `MM_Daemon_Updater::get_daemon_version()` to compare against `daemon-compatibility.json`.
+The `VERSION` file is the single source of truth for the installed daemon version. The plugin reads it via `MM_Status` for dashboard display.
 
 **Format**: Plain semver string, e.g. `2.4.10` (no Debian revision suffix).
 
@@ -90,7 +90,7 @@ Daemon updates are handled by OS apt (root context), not the plugin.
 
 - Server repo: `richardkentgates/metamanager`
 - Plugin repo: `richardkentgates/metamanager-plugin`
-- Apt server: `34.136.87.92` (DNS: `apt.richardkentgates.com`)
+- Apt server: `apt.richardkentgates.com`
 - Fleet (production + test hosts): see the workspace `AGENTS.md` fleet table
 
 ## Cross-Repo Scope
@@ -104,7 +104,7 @@ Daemon updates are handled by OS apt (root context), not the plugin.
 
 **Plugin repo (`metamanager-plugin`) owns:**
 - WordPress plugin PHP code (SEO, schema, OG tags, sitemaps, cron tracking)
-- Job queue contract: PHP writes JSON job files to `wp-content/metamanager-jobs/`
+- Job queue contract: PHP inserts job rows into `wp_mm_webp_queue`, `wp_mm_compress_queue`, `wp_mm_meta_queue` database tables
 - `MM_Updater` — WordPress auto-update from apt server `metadata.json`
 
 **GCM CLI repo (`gcm`) owns:**

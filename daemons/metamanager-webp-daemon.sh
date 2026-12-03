@@ -28,7 +28,7 @@ if (( BASH_VERSINFO[0] < 5 )); then
 fi
 
 # --- Require runtime dependencies ---
-for tool in jq inotifywait; do
+for tool in jq; do
     if ! command -v "${tool}" &>/dev/null; then
         echo "ERROR: required tool '${tool}' not found in PATH. Install it and restart." >&2
         exit 1

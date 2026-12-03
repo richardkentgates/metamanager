@@ -10,11 +10,11 @@ This document describes the server-side components of the Metamanager system: th
 
 | Principle | In practice |
 |-----------|-------------|
-| **OS executes, PHP coordinates** | Daemons are bash scripts using `inotifywait` to watch job directories. They never call back into WordPress. |
-| **Job queue is the contract** | Both the plugin and daemons agree on directory layout and JSON job file format. The plugin writes job files; daemons read, process, and write results. |
-| **Atomic ownership** | `.processing` extension rename prevents two daemon instances from processing the same file simultaneously. |
+| **OS executes, PHP coordinates** | Daemons are bash scripts that poll the WordPress database via WP-CLI for jobs. They claim and finish jobs through `MM_DB` methods. |
+| **DB is the contract** | Both the plugin and daemons agree on three dedicated DB tables. The plugin inserts job rows; daemons claim, process, and finish rows via WP-CLI. |
+| **Atomic ownership** | `MM_DB::claim_next_job()` uses an atomic UPDATE to prevent two daemons from processing the same row. |
 | **Safe defaults** | Daemons write PID files for health checks. systemd provides process supervision and restart-on-failure; concurrency is throttled by MAX_CONCURRENT. |
-| **No plugin coupling** | Daemons only care about the filesystem. They never load WordPress or query the database. |
+| **Plugin coupling via WP-CLI** | Daemons interact with WordPress only through `wp eval` calls to `MM_DB` methods. No direct file or database access. |
 
 ---
 
@@ -23,12 +23,13 @@ This document describes the server-side components of the Metamanager system: th
 ```
 metamanager/
 ├── daemons/
-│   ├── daemon-common.sh                       Shared library: logging, status, PID/lock,
-│   │                                          job-dir wait, result writing, drain loop
-│   ├── metamanager-compress-daemon.sh         Lossless compression: jpegtran/optipng/cwebp/avifenc/ffmpeg
+│   ├── daemon-common.sh                       Shared library: logging, status, PID, DB claim/finish
+│   ├── metamanager-compress-daemon.sh         Lossless compression: jpegtran/optipng/avifenc/ffmpeg
 │   ├── metamanager-meta-daemon.sh             Metadata read/write/import: ExifTool
+│   ├── metamanager-webp-daemon.sh             WebP generation: cwebp
 │   ├── metamanager-compress-daemon.service    systemd unit
-│   └── metamanager-meta-daemon.service        systemd unit
+│   ├── metamanager-meta-daemon.service        systemd unit
+│   └── metamanager-webp-daemon.service        systemd unit
 │
 ├── logrotate/metamanager     Log rotation config for both daemons
 │

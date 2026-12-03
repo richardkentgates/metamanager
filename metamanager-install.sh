@@ -10,7 +10,7 @@
 #
 # What this script does:
 #   1. Detects or accepts the WordPress installation path
-#   2. Installs system dependencies (jq, inotify-tools, exiftool, jpegtran, optipng, cwebp, ffmpeg)
+#   2. Installs system dependencies (jq, exiftool, jpegtran, optipng, cwebp, ffmpeg)
 #   3. Patches daemon scripts with the correct WP_CONTENT_DIR path
 #   4. Copies daemon scripts to /usr/local/bin/ and makes them executable
 #   5. Patches and installs systemd service files
@@ -142,7 +142,7 @@ info "WP content dir: ${WP_CONTENT_DIR}"
 # =============================================================================
 
 install_deps() {
-    local pkgs=("jq" "inotify-tools" "libimage-exiftool-perl" "libjpeg-turbo-progs" "optipng" "webp" "ffmpeg")
+    local pkgs=("jq" "libimage-exiftool-perl" "libjpeg-turbo-progs" "optipng" "webp" "ffmpeg")
 
     if command -v apt-get &>/dev/null; then
         info "Detected apt. Installing dependencies..."
@@ -156,7 +156,7 @@ install_deps() {
             dnf config-manager --set-enabled powertools 2>/dev/null || true
         _el_ver=$(rpm -E '%{rhel}' 2>/dev/null || echo '9')
         dnf install -y "https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-${_el_ver}.noarch.rpm" 2>/dev/null || true
-        dnf install -y jq inotify-tools perl-Image-ExifTool libjpeg-turbo-utils optipng libwebp-tools ffmpeg || true
+        dnf install -y jq perl-Image-ExifTool libjpeg-turbo-utils optipng libwebp-tools ffmpeg || true
 
     elif command -v yum &>/dev/null; then
         info "Detected yum. Installing dependencies..."
@@ -164,11 +164,11 @@ install_deps() {
         yum-config-manager --enable epel 2>/dev/null || true
         _el_ver=$(rpm -E '%{rhel}' 2>/dev/null || echo '8')
         yum install -y "https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-${_el_ver}.noarch.rpm" 2>/dev/null || true
-        yum install -y jq inotify-tools perl-Image-ExifTool libjpeg-turbo-utils optipng libwebp-tools ffmpeg || true
+        yum install -y jq perl-Image-ExifTool libjpeg-turbo-utils optipng libwebp-tools ffmpeg || true
 
     else
         warn "No known package manager found. Install these manually:"
-        warn "  jq, inotify-tools, exiftool, jpegtran, optipng, cwebp, ffmpeg"
+        warn "  jq, exiftool, jpegtran, optipng, cwebp, ffmpeg"
     fi
 }
 
@@ -193,7 +193,7 @@ preflight_checks() {
         warn "No supported package manager found (apt, dnf, yum). Dependencies must be installed manually."
     fi
 
-    local all_tools=("jq" "inotifywait" "exiftool" "jpegtran" "optipng" "cwebp" "ffmpeg")
+    local all_tools=("jq" "exiftool" "jpegtran" "optipng" "cwebp" "ffmpeg")
     local missing=()
 
     for tool in "${all_tools[@]}"; do
@@ -220,7 +220,7 @@ preflight_checks() {
 verify_deps() {
     info "Verifying all dependencies are installed..."
 
-    local critical_tools=("jq" "inotifywait" "exiftool" "jpegtran" "optipng")
+    local critical_tools=("jq" "exiftool" "jpegtran" "optipng")
     local optional_tools=("cwebp" "ffmpeg")
 
     for tool in "${critical_tools[@]}" "${optional_tools[@]}"; do
@@ -251,7 +251,6 @@ install_missing_tools() {
     for tool in "${tools[@]}"; do
         case "${tool}" in
             jq)          apt_pkgs+=("jq");             dnf_pkgs+=("jq");             yum_pkgs+=("jq") ;;
-            inotifywait) apt_pkgs+=("inotify-tools");   dnf_pkgs+=("inotify-tools");   yum_pkgs+=("inotify-tools") ;;
             exiftool)    apt_pkgs+=("libimage-exiftool-perl"); dnf_pkgs+=("perl-Image-ExifTool"); yum_pkgs+=("perl-Image-ExifTool") ;;
             jpegtran)    apt_pkgs+=("libjpeg-turbo-progs"); dnf_pkgs+=("libjpeg-turbo-utils"); yum_pkgs+=("libjpeg-turbo-utils") ;;
             optipng)     apt_pkgs+=("optipng");         dnf_pkgs+=("optipng");         yum_pkgs+=("optipng") ;;
@@ -289,15 +288,8 @@ fi
 mkdir -p "${WP_CONTENT_DIR}/metamanager-jobs"
 chown "${WP_OWNER}:${WP_OWNER}" "${WP_CONTENT_DIR}/metamanager-jobs"
 chmod 750 "${WP_CONTENT_DIR}/metamanager-jobs"
-
-for subdir in compress meta webp completed failed; do
-    dir="${WP_CONTENT_DIR}/metamanager-jobs/${subdir}"
-    mkdir -p "${dir}"
-    chown "${WP_OWNER}:${WP_OWNER}" "${dir}"
-    chmod 750 "${dir}"
-    echo "Deny from all" > "${dir}/.htaccess"
-done
-success "Job queue directories created."
+echo "Deny from all" > "${WP_CONTENT_DIR}/metamanager-jobs/.htaccess"
+success "Runtime directory created (PID files + status JSONs)."
 
 # =============================================================================
 # Patch and install daemon scripts

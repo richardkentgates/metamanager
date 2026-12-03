@@ -10,30 +10,29 @@ WordPress (PHP)                     OS (Bash daemons)
 Upload / scan / edit media file
 (image, video, audio, PDF)
        │
-       ├── On upload or scan: enqueue_import_job() writes an
-       │   'import' job — daemon reads embedded tags (EXIF/IPTC/
+       ├── On upload or scan: enqueue_import_job() inserts an
+       │   'import' row — daemon reads embedded tags (EXIF/IPTC/
        │   XMP, ID3, QuickTime, Vorbis, GPS) and returns them
        │   as JSON. WP-Cron applies to WP fields, never overwrites.
        │
        ▼
-Write job JSON to                   inotifywait detects new file
-  wp-content/metamanager-jobs/             │
-  compress/  or  meta/             ◄───────┘
-                                          │
+Insert job row into DB              Daemon polls database every 60s
+  wp_mm_webp_queue                         │
+  wp_mm_compress_queue              ◄──────┘
+  wp_mm_meta_queue                         │
                                           ▼
+                                   Claim job (status → processing)
                                    Process file:
                                      jpegtran / optipng / cwebp  (image compression)
                                      ffmpeg                       (video remux)
                                      ExifTool                     (metadata — all types)
                                           │
                                           ▼
-                                   Write result JSON to
-                                    completed/  or  failed/
+                                   Update row (status → completed / failed)
                                           │
 WP-Cron (every 60s)        ◄─────────────┘
-reads result files,
-inserts into DB,
-deletes result file
+reads job history,
+updates dashboard
        │
        ▼
 History table updated
@@ -42,10 +41,11 @@ History table updated
 
 ## Key Concepts
 
-- **Job queue is the contract** — Plugin writes JSON job files, daemons read/process/write results
-- **Event-driven** — `inotifywait` fires on file creation, no polling
-- **Atomic ownership** — `.processing` extension rename prevents double-processing
-- **No plugin coupling** — Daemons only care about the filesystem
+- **Database is the contract** — Plugin inserts job rows, daemons claim/process/update them
+- **DB polling** — Daemons poll their queue table every 60 seconds for pending jobs
+- **Atomic claim** — `UPDATE ... SET status='processing' WHERE status='pending'` prevents double-processing
+- **Three independent queues** — WebP, Compression, Metadata each have their own table and daemon
+- **No plugin coupling** — Daemons only care about the database
 
 ## Components
 
@@ -53,8 +53,17 @@ History table updated
 |-----------|---------|
 | `metamanager-compress-daemon.sh` | Lossless image/video compression |
 | `metamanager-meta-daemon.sh` | Metadata read/write via ExifTool |
+| `metamanager-webp-daemon.sh` | WebP generation via cwebp |
 | `metamanager-install.sh` | Server installer (deps, systemd, setup) |
 | `debian/` | `.deb` packaging for apt distribution |
+
+## Job Queue Tables
+
+| Table | Queue | Daemon |
+|-------|-------|--------|
+| `wp_mm_webp_queue` | WebP generation | `metamanager-webp-daemon` |
+| `wp_mm_compress_queue` | Lossless compression | `metamanager-compress-daemon` |
+| `wp_mm_meta_queue` | Metadata embedding | `metamanager-meta-daemon` |
 
 ## Further Reading
 

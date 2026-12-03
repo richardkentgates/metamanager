@@ -2,7 +2,7 @@
 
 **Metamanager Server** provides the OS-level daemons, systemd services, and Debian packaging for the [Metamanager WordPress plugin](https://github.com/richardkentgates/metamanager-plugin).
 
-The server installs compression and metadata embedding daemons that watch a filesystem job queue and process media files using ExifTool, jpegtran, optipng, cwebp, and ffmpeg — all outside of PHP so WordPress never blocks on the hot path.
+The server installs three daemons — compression (jpegtran/optipng/ffmpeg), metadata (ExifTool), and WebP generation (cwebp) — that poll the WordPress database via WP-CLI for jobs. All media processing happens outside PHP so WordPress never blocks on the hot path.
 
 [![License: GPL 3.0+](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?logo=linux&logoColor=black)](https://github.com/richardkentgates/metamanager#requirements)
