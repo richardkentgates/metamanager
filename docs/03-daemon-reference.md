@@ -1,12 +1,14 @@
 # Daemon Reference
 
-Job/result payload formats live in `JOB_QUEUE_SPEC.md` (repo root) — the
+Job table schema and lifecycle live in `JOB_QUEUE_SPEC.md` (repo root) — the
 cross-repo contract. This page covers what each daemon does.
+
+All daemons poll the WordPress database via WP-CLI for jobs. They claim,
+process, and finish rows through `MM_DB` methods. No file-based queues.
 
 ## Compression Daemon (`metamanager-compress-daemon.sh`)
 
-Watches `wp-content/metamanager-jobs/compress/` via `inotifywait`.
-Consumes `job_type: "compression"` jobs.
+Polls `wp_mm_compress_queue` for pending jobs. Processes JPEG, PNG, and video files.
 
 ### Tool Delegation
 
@@ -27,8 +29,7 @@ Other extensions: skipped, marked completed (nothing to do).
 
 ## Metadata Daemon (`metamanager-meta-daemon.sh`)
 
-Watches `wp-content/metamanager-jobs/meta/`. Import jobs are import-type jobs
-inside `meta/` — no separate directory exists.
+Polls `wp_mm_meta_queue` for pending jobs. Reads and writes metadata via ExifTool.
 
 ### Job Types
 
@@ -51,12 +52,28 @@ mapping is in `JOB_QUEUE_SPEC.md`.
 
 | Pattern | Detail |
 |---------|--------|
-| Event-driven | `inotifywait` (`close_write`, `moved_to`) — no polling, no sleep loops |
-| Atomic ownership | First daemon to rename a job file claims it (`mv ... .processing`); per-file `flock` on the target; lock contention re-queues the job |
+| DB polling | Each daemon polls its queue table every 60 seconds for pending jobs |
+| Atomic claim | `UPDATE ... SET status='processing' WHERE status='pending' AND id=?` — prevents double-processing |
 | Gating | Processing pauses while GCM busy state (backup/maint/update/scan/restore) or MXRoute pending mail is present — receiving jobs is never blocked |
-| Startup recovery | Orphaned `*.json.processing` renamed back to `*.json`; leftover `*.mm_tmp` removed; queued jobs drained sorted by `priority` (desc) |
+| Queue depth | Daemon writes `*-status.json` (PID + queue depth) to `wp-content/metamanager-jobs/` — used by plugin for health checks |
 | PID files | Written to `wp-content/metamanager-jobs/` — used by plugin for health checks |
-| Error handling | Failed jobs written to `failed/` with a human-readable `details.message` in the result JSON |
+| Error handling | Failed jobs marked `status='failed'` with `details` JSON containing error message |
 | Tool delegation | Each tool handles one format family — no monolithic binary |
-| Directory waiting | If job directory doesn't exist, daemon retries every 10s instead of failing |
-| Trap cleanup | `trap 'rm -f "${PID_FILE}" "${STATUS_FILE}"' EXIT` — PID and status files removed on any exit |
+| Trap cleanup | `trap 'gcm_busy_clear compress' EXIT` — busy flag cleared on any exit |
+
+## WebP Daemon (`metamanager-webp-daemon.sh`)
+
+Polls `wp_mm_webp_queue` for pending jobs. Generates WebP images from JPEG/PNG sources.
+
+### Tool Delegation
+
+| Media type | Tool | Invocation |
+|-----------|------|------------|
+| JPEG/PNG | `cwebp` | `-quiet -q 80` — lossy WebP generation at quality 80 |
+
+After generation, the daemon registers the WebP attachment in WordPress via
+`register-webp.php`, which copies metadata from the original and triggers
+`wp_generate_attachment_metadata` to create all sizes automatically.
+
+The WebP file is created **alongside** the original — it does NOT replace it.
+Swapping WebP images into content/widgets is a manual management task.

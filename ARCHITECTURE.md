@@ -1,367 +1,67 @@
-# Metamanager Server — Architecture Reference
+# Architecture
 
-This document describes the server-side components of the Metamanager system: the OS daemons, systemd services, and installer that process media files on a WordPress server.
-
-> The WordPress plugin lives in a separate repository (`metamanager-plugin`). This repo contains only the server-side daemons, installer, and packaging.
-
----
+This document describes the server-side components of the Metamanager system: the daemons, systemd services, and how they interact with the WordPress plugin.
 
 ## Design Principles
 
 | Principle | In practice |
 |-----------|-------------|
-| **OS executes, PHP coordinates** | Daemons are bash scripts using `inotifywait` to watch job directories. They never call back into WordPress. |
-| **Job queue is the contract** | Both the plugin and daemons agree on directory layout and JSON job file format. The plugin writes job files; daemons read, process, and write results. |
-| **Atomic ownership** | `.processing` extension rename prevents two daemon instances from processing the same file simultaneously. |
+| **OS executes, PHP coordinates** | Daemons are bash scripts that poll the WordPress database via WP-CLI for jobs. They claim and finish jobs through `MM_DB` methods. |
+| **DB is the contract** | Both the plugin and daemons agree on three dedicated DB tables. The plugin inserts job rows; daemons claim, process, and finish rows via WP-CLI. |
+| **Atomic ownership** | `MM_DB::claim_next_job()` uses an atomic UPDATE to prevent two daemons from processing the same row. |
 | **Safe defaults** | Daemons write PID files for health checks. systemd provides process supervision and restart-on-failure; concurrency is throttled by MAX_CONCURRENT. |
-| **No plugin coupling** | Daemons only care about the filesystem. They never load WordPress or query the database. |
+| **Plugin coupling via WP-CLI** | Daemons interact with WordPress only through `wp eval` calls to `MM_DB` methods. No direct file or database access. |
 
 ---
 
-## Repository Layout
+## Directory Layout
 
 ```
 metamanager/
 ├── daemons/
-│   ├── daemon-common.sh                       Shared library: logging, status, PID/lock,
-│   │                                          job-dir wait, result writing, drain loop
-│   ├── metamanager-compress-daemon.sh         Lossless compression: jpegtran/optipng/cwebp/avifenc/ffmpeg
-│   ├── metamanager-meta-daemon.sh             Metadata read/write/import: ExifTool
-│   ├── metamanager-compress-daemon.service    systemd unit
-│   └── metamanager-meta-daemon.service        systemd unit
-│
-├── logrotate/metamanager     Log rotation config for both daemons
-│
-├── VERSION                   Current version (kept in sync with debian/changelog)
-├── JOB_QUEUE_SPEC.md         Cross-repo contract: job/result JSON formats
-├── CHANGELOG.md              Historical pre-split plugin record (kept for reference);
-│                             daemon history lives in debian/changelog
-├── ARCHITECTURE.md           This file
-│
-└── .github/workflows/
-    ├── ci.yml                     "Dev CI — Lint & Version Bump" (ShellCheck + auto-bump)
-    ├── promote-to-test.yml        Manual (workflow_dispatch): merge dev→test, build .deb, deploy dists/test channel
-    └── promote-to-main.yml        Manual (workflow_dispatch): merge test→main, tag, release, deploy stable channel
+│   ├── daemon-common.sh              Shared functions (claim, finish, gating)
+│   ├── metamanager-compress-daemon.sh
+│   ├── metamanager-meta-daemon.sh
+│   └── metamanager-webp-daemon.sh
+├── debian/                           .deb packaging
+├── docs/
+├── JOB_QUEUE_SPEC.md                 Cross-repo contract
+└── metamanager-install.sh            Server installer
 ```
 
----
-
-## Job Queue Contract
-
-The plugin and daemons communicate exclusively through JSON job files in
-`wp-content/metamanager-jobs/`. **The contract is `JOB_QUEUE_SPEC.md`** (repo
-root; an identical copy lives in the plugin repo) — exact key names
-(`metadata`, `trigger`, …), filenames, result format, trigger vocabulary, and
-tool invocations. This file is the design reference and does not duplicate
-payload examples.
-
-### Directory Layout
+## Runtime Files
 
 ```
 wp-content/metamanager-jobs/
-├── compress/          Incoming compression jobs (*.json, *.json.processing)
-├── meta/              Incoming metadata + import jobs
-├── completed/         Daemon-written result files (<job-name>.json-result.json)
-├── failed/            Daemon-written failure files (same naming)
 ├── compress-daemon.pid    PID file for compress daemon
 ├── meta-daemon.pid        PID file for meta daemon
-├── compress-status.json   Daemon-written status
-└── meta-status.json       Daemon-written status
+├── webp-daemon.pid        PID file for WebP daemon
+├── compress-status.json   Daemon status (queue depth, last completed)
+├── meta-status.json       Daemon status (queue depth, last completed)
+└── webp-status.json       Daemon status (queue depth, last completed)
 ```
 
----
+## Job Queue Tables
 
-## Daemon Structure
+| Table | Queue | Daemon |
+|-------|-------|--------|
+| `wp_mm_webp_queue` | WebP generation | `metamanager-webp-daemon` |
+| `wp_mm_compress_queue` | Lossless compression | `metamanager-compress-daemon` |
+| `wp_mm_meta_queue` | Metadata embedding | `metamanager-meta-daemon` |
 
-Both shell scripts follow the same pattern:
-
-```bash
-# 1. Write PID to ${JOB_ROOT}/<name>.pid
-echo $$ > "${PID_FILE}"
-trap 'rm -f "${PID_FILE}" "${STATUS_FILE}"' EXIT
-
-# 2. Wait for job directory (retry every 10s if missing)
-while [ ! -d "${JOB_DIR}" ]; do
-    log "Waiting for ${JOB_DIR}..."
-    sleep 10
-done
-
-# 3. inotifywait loop
-inotifywait -m -e close_write,moved_to "${JOB_DIR}" | while read ...; do
-    # rename to .processing (atomic ownership claim)
-    mv "${file}" "${file}.processing"
-    # do the work
-    # write result to completed/ or failed/
-    rm "${file}.processing"
-done
-```
-
-### Key Behaviours
-
-- **Directory waiting**: If the job queue directory doesn't exist (e.g., before plugin activation), daemons log and retry every 10 seconds instead of failing.
-- **Atomic ownership**: `.processing` extension rename prevents concurrent processing of the same file.
-- **PID files**: Written to `wp-content/metamanager-jobs/` for PHP health checks. PHP reads the PID file and checks `/proc/<pid>` to confirm the process is alive.
-- **Trap cleanup**: `trap 'rm -f "${PID_FILE}" "${STATUS_FILE}"' EXIT` ensures PID and status files are removed on any exit.
-
-### Compress Daemon (`metamanager-compress-daemon.sh`)
-
-Processes compression jobs. Detects media type by extension and delegates to:
-
-| Tool | Media type |
-|------|-----------|
-| `jpegtran` | JPEG |
-| `optipng` | PNG |
-| `cwebp` | WebP |
-| `avifenc` | AVIF |
-| `ffmpeg` | Video |
-
-### Meta Daemon (`metamanager-meta-daemon.sh`)
-
-Processes metadata jobs. Uses ExifTool for all tag operations:
-
-| Job type | Action |
-|----------|--------|
-| `import` | Read embedded EXIF/IPTC/XMP tags → write JSON result |
-| `metadata` | Write WordPress field values back to file tags → write JSON result |
-
----
-
-## systemd Services
-
-### Unit Template
-
-Both `.service` files are identical in structure:
-
-```ini
-[Unit]
-Description=Metamanager <daemon> Daemon
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=/bin/bash /usr/local/bin/metamanager-<daemon>-daemon.sh
-Restart=on-failure
-RestartSec=5
-
-# Hardening
-NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=<WP_CONTENT_DIR>/metamanager-jobs
-User=<web-server-user>
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### systemd Hardening
-
-| Directive | Purpose |
-|-----------|---------|
-| `NoNewPrivileges=true` | Prevents privilege escalation |
-| `ProtectSystem=strict` | Read-only filesystem except `ReadWritePaths` |
-| `ReadWritePaths` | Only the job queue directory is writable |
-| `User` | Runs as the web server user (patched at install time) |
-
----
-
-## Installer (`metamanager-install.sh`)
-
-The installer handles server-side setup only. It does **not** manage the WordPress plugin — that is installed separately via the WordPress admin or WP-CLI.
-
-### What it installs
-
-1. **OS dependencies**: `inotify-tools`, `libimage-exiftool-perl`, `libjpeg-turbo-progs`, `optipng`, `libwebp-tools`, `ffmpeg`
-2. **Daemon scripts**: `/usr/local/bin/metamanager-compress-daemon.sh`, `/usr/local/bin/metamanager-meta-daemon.sh`
-3. **systemd services**: `/etc/systemd/system/metamanager-*.service`
-
-### What it does NOT install
-
-- WordPress plugin files
-- Job queue directories (created by the plugin on activation via `MM_Job_Queue::ensure_dirs()`)
-- Database tables (created by the plugin on activation via `MM_DB::create_or_update_table()`)
-
----
-
-## CI/CD Pipeline
-
-Three-stage promotion flow (all repos follow the workspace standard — see
-`GITHUB-ACTIONS-RULES.md` in the workspace):
+## Processing Flow
 
 ```
-dev ──push──► CI (lint + version bump) ──gh workflow run──► test (build .deb + deploy dists/test) ──gh workflow run──► main (tag + GitHub release + deploy stable)
+1. Plugin inserts job row (status=pending)
+2. Daemon polls DB every 60s, claims row (status=processing)
+3. Daemon processes file (jpegtran/optipng/cwebp/ffmpeg/ExifTool)
+4. Daemon finishes row (status=completed or failed)
 ```
 
-### Workflow Stages
+- **Atomic claim**: `UPDATE ... SET status='processing' WHERE status='pending' AND id=?`
+- **Gating**: Processing pauses while GCM busy state or MXRoute pending mail is present
+- **Error handling**: Failed jobs marked `status='failed'` with `details` JSON
 
-| Stage | Trigger | What happens |
-|-------|---------|--------------|
-| **Dev CI** (`ci.yml`) | Push to `dev` | ShellCheck lint + auto-bump patch version |
-| **Promote to Test** (`promote-to-test.yml`) | `workflow_dispatch` from `dev` | Merge dev→test, build .deb, deploy to apt `test` suite |
-| **Promote to Main** (`promote-to-main.yml`) | `workflow_dispatch` from `test` | Merge test→main, tag + GitHub release, deploy to apt `stable` suite |
+## OS Dependencies
 
-Never merge `test`/`main` manually and never push to them locally — promotion
-is `gh workflow run` only.
-
-### Deployment
-
-- `.deb` packages are served from `https://apt.richardkentgates.com/pool/m/metamanager/`
-- APT repository metadata at `https://apt.richardkentgates.com/dists/stable/`
-- Production installs via: `apt-get install metamanager`
-- Production updates via: `apt-get upgrade metamanager`
-
-### Test vs Release Packages
-
-| Channel | Version format | Source |
-|---------|---------------|--------|
-| **stable** (release) | `X.Y.Z-N` (from `debian/changelog`) | `main` branch (tagged releases) |
-| **test** | `X.Y.Z-N` (same format) | `test` branch (pre-release builds) |
-
-Both channels carry the same version format; the channel separates them.
-Clients select the channel via the sources.list suite and `-t test` pinning.
-
-```bash
-# Install latest stable
-sudo apt update && sudo apt install metamanager
-
-# See all available versions
-apt-cache policy metamanager
-
-# Install a specific test build
-sudo apt-get install -t test metamanager
-
-# Return to stable
-sudo apt update && sudo apt install metamanager
-```
-
----
-
-## APT Repository
-
-The apt server (`apt.richardkentgates.com`) serves both daemon `.deb` packages and plugin zip files.
-
-### Structure
-
-```
-/var/www/html/
-├── dists/stable/
-│   ├── Release              Signed release metadata
-│   ├── Release.gpg          Detached GPG signature
-│   ├── InRelease            Clearsigned release
-│   └── main/binary-amd64/
-│       └── Packages         Package index
-├── pool/m/metamanager/
-│   └── metamanager_*.deb    Versioned .deb packages
-└── metamanager/
-    ├── metadata.json        Plugin version + download URL
-    └── metamanager-latest.zip   Latest plugin zip
-```
-
-### Signing
-
-- GPG key fingerprint: `17890A496B5EA6A16DB5707663EAEB3B32D83CA6`
-- Canonical public keyring URL: `https://apt.richardkentgates.com/gcm-repo-key.gpg`
-  — this is a **binary keyring; do NOT pipe it through `gpg --dearmor`**
-- APT source: `deb [signed-by=/usr/share/keyrings/gcm-repo-key.gpg] https://apt.richardkentgates.com stable main`
-
-### User Installation
-
-```bash
-# Install the signing keyring (binary — download as-is, no dearmor)
-sudo curl -fsSL https://apt.richardkentgates.com/gcm-repo-key.gpg \
-    -o /usr/share/keyrings/gcm-repo-key.gpg
-
-# Add repository
-echo "deb [signed-by=/usr/share/keyrings/gcm-repo-key.gpg] https://apt.richardkentgates.com stable main" | sudo tee /etc/apt/sources.list.d/metamanager.list
-
-# Install
-sudo apt update && sudo apt install metamanager
-
-# Verify
-systemctl status metamanager-compress-daemon
-systemctl status metamanager-meta-daemon
-```
-
----
-
-## Shell-Plugin Connection Points
-
-This section documents every interface between the bash daemons and the PHP plugin. Both repos must stay in sync at these points.
-
-### 1. Job Queue Filesystem Contract
-
-The plugin writes JSON job files; daemons read, process, and write results. Both sides agree on:
-
-| Contract point | Plugin (PHP) | Shell (bash) |
-|----------------|--------------|--------------|
-| **Job directories** | `MM_JOB_COMPRESS`, `MM_JOB_META` constants in `metamanager.php:48-49` | `JOB_DIR="${JOB_ROOT}/compress"` and `JOB_DIR="${JOB_ROOT}/meta"` in daemon scripts |
-| **Result directories** | `MM_JOB_DONE`, `MM_JOB_FAILED` constants in `metamanager.php:50-51` | `JOB_DONE="${JOB_ROOT}/completed"` and `JOB_FAILED="${JOB_ROOT}/failed"` in daemon scripts |
-| **Job file format** | `MM_Job_Queue::write_job()` builds JSON with `wp_json_encode()` | `jq -r '.file_path'`, `jq -r '.attachment_id'`, etc. to parse |
-| **Atomic claim** | PHP writes `{uuid}.json` | Daemon `mv` to `{uuid}.json.processing` |
-| **Result format** | `mm_import_completed_jobs()` reads `*.json` from completed/failed dirs | `write_result()` writes JSON with status, completed_at, details |
-| **PID files** | `MM_PID_COMPRESS`, `MM_PID_META` constants in `metamanager.php:61-62` | `PID_FILE="${JOB_ROOT}/compress-daemon.pid"` and `meta-daemon.pid` |
-
-**Cross-reference**: See `MM_Job_Queue::write_job()` in `class-mm-job-queue.php:110-168` for the PHP side, and `process_job()` in each daemon script for the bash side.
-
-### 2. Field Map (Metadata Embedding)
-
-The metadata daemon must write the same ExifTool tags that the PHP plugin defines. Both sides use identical field names.
-
-| PHP constant | JSON key | ExifTool tags (images) | ExifTool tags (MP3) | ExifTool tags (QuickTime) |
-|--------------|----------|------------------------|---------------------|---------------------------|
-| `META_CREATOR` | `Creator` | `EXIF:Artist`, `IPTC:By-line`, `XMP:Creator` | `ID3:Artist`, `XMP:Creator` | `QuickTime:Author`, `XMP:Creator` |
-| `META_COPYRIGHT` | `Copyright` | `EXIF:Copyright`, `IPTC:CopyrightNotice`, `XMP:Rights` | `ID3:Copyright`, `XMP:Rights` | `QuickTime:Copyright`, `XMP:Rights` |
-| `META_HEADLINE` | `Headline` | `IPTC:Headline`, `XMP:Headline` | `XMP:Headline` | `XMP:Headline` |
-| `META_KEYWORDS` | `Keywords` | `IPTC:Keywords+=`, `XMP:Subject+=` | `ID3:Genre+=`, `XMP:Subject+=` | `QuickTime:Keywords+=`, `XMP:Subject+=` |
-
-**Cross-reference**: See `MM_Metadata::field_map()` in `class-mm-metadata.php` for the PHP side, and the `exif_args` construction in `metamanager-meta-daemon.sh:200-350` for the bash side.
-
-### 3. Import Job Contract
-
-When the daemon reads embedded tags from a file (import job), it writes a result JSON with `embedded_tags`. The PHP side reads this in `mm_import_completed_jobs()`.
-
-| Field | PHP reads | Shell writes |
-|-------|-----------|--------------|
-| `embedded_tags` | `$job['embedded_tags']` in `metamanager.php:342` | `jq --argjson et "${embedded_json}" '. + {embedded_tags: $et}'` in meta daemon |
-| `job_type` | `$job['job_type']` in `metamanager.php:340` | `job_type=$(jq -r '.job_type // "metadata"' "${tmpfile}")` |
-| `trigger` | `$job['trigger']` in `metamanager.php:341` | Passed through from original job JSON |
-
-### 4. Compression Job Contract
-
-The compress daemon writes `bytes_before` and `bytes_after` in its result JSON. The PHP side reads this for statistics.
-
-| Field | PHP reads | Shell writes |
-|-------|-----------|--------------|
-| `bytes_before` | `MM_DB::log_job()` stores in DB | `write_result() "${tmpfile}" "completed" "${message}" "${orig_size}" "${new_size}"` |
-| `bytes_after` | `MM_DB::log_job()` stores in DB | Same as above |
-
-### 5. systemd Service Units
-
-The `.service` files reference paths that must match the plugin's constants:
-
-| systemd directive | Must match |
-|-------------------|------------|
-| `ExecStart=/usr/local/bin/metamanager-meta-daemon.sh` | Script installed by `metamanager-install.sh` |
-| `ReadWritePaths=__WP_CONTENT_DIR__/metamanager-jobs` | `MM_JOB_ROOT` constant |
-| `User=www-data` | Web server user (patched at install time) |
-
-### 6. Daemon Health Checks
-
-PHP checks daemon health by reading PID files and verifying `/proc/<pid>`:
-
-| PHP method | Reads | Shell writes |
-|------------|-------|--------------|
-| `MM_Status::daemon_running(MM_PID_META)` | `MM_JOB_ROOT . '/meta-daemon.pid'` | `echo $$ > "${PID_FILE}"` in meta daemon |
-| `MM_Status::daemon_running(MM_PID_COMPRESS)` | `MM_JOB_ROOT . '/compress-daemon.pid'` | `echo $$ > "${PID_FILE}"` in compress daemon |
-
----
-
-## Version Numbers
-
-| Component | Where defined | Format |
-|-----------|--------------|--------|
-| Daemon .deb | `debian/changelog` | `X.Y.Z-N` (Debian upstream-revision, auto-bumped by CI) |
-| Plugin | `metamanager.php` (`MM_VERSION`) | `X.Y.Z` (semver, auto-bumped by CI) |
-
-Versions are bumped automatically by the CI pipeline:
-- Dev push → patch bump in `debian/changelog` + `VERSION` (auto-increment commit by CI)
-- Promotions build and deploy whatever the branch carries — no separate version rewrite
+`jq`, `libimage-exiftool-perl`, `libjpeg-turbo-progs`, `optipng`, `libwebp-tools`, `ffmpeg`, `libavif-bin` (optional, for AVIF)

@@ -36,13 +36,13 @@ main  ──  tag + GitHub release + deploy to apt repo (stable suite)
 | Item | Value |
 |------|-------|
 | Daemon version | Auto-bumped by CI on every dev push |
-| Apt server | 34.136.87.92 (apt.richardkentgates.com) |
+| Apt server | apt.richardkentgates.com |
 | Fleet | See the workspace `AGENTS.md` fleet table |
 | OS | Debian 13 (trixie) |
 
 Daemon updates are handled by OS apt inside the GCM maintenance window — the
 server's apt channel (test/stable) decides the version. The plugin's
-`MM_Daemon_Updater` is display-only (reads
+`MM_Status` is display-only (reads
 `/usr/local/lib/metamanager/VERSION`); it never triggers updates. The job
 queue contract is `JOB_QUEUE_SPEC.md` (kept identical to the plugin repo's
 copy).
