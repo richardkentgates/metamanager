@@ -6,32 +6,36 @@
 # Check status
 systemctl status metamanager-compress-daemon
 systemctl status metamanager-meta-daemon
+systemctl status metamanager-webp-daemon
 
 # If inactive, check logs
 journalctl -u metamanager-compress-daemon --since "1 hour ago"
 journalctl -u metamanager-meta-daemon --since "1 hour ago"
+journalctl -u metamanager-webp-daemon --since "1 hour ago"
 
 # Restart
-sudo systemctl restart metamanager-compress-daemon metamanager-meta-daemon
+sudo systemctl restart metamanager-compress-daemon metamanager-meta-daemon metamanager-webp-daemon
 ```
 
 ## Jobs Stuck in Queue
 
 ```bash
-# Check for .processing files (stuck jobs)
-ls /srv/www/wordpress/wp-content/metamanager-jobs/compress/*.processing
-ls /srv/www/wordpress/wp-content/metamanager-jobs/meta/*.processing
+# Check queue status
+wp metamanager queue status
 
-# If stuck, remove the .processing extension (job files are named
-# <attachment_id>-<size>-<time>-<uid>.json — see JOB_QUEUE_SPEC.md)
-sudo mv /srv/www/wordpress/wp-content/metamanager-jobs/compress/<job-name>.json.processing \
-        /srv/www/wordpress/wp-content/metamanager-jobs/compress/<job-name>.json
+# Check for stuck 'processing' jobs
+sudo -u www-data wp --path=/srv/www/wordpress db query \
+  "SELECT id, status, submitted_at FROM wp_mm_compress_queue WHERE status='processing'"
+
+# If stuck, reset to pending
+sudo -u www-data wp --path=/srv/www/wordpress db query \
+  "UPDATE wp_mm_compress_queue SET status='pending' WHERE status='processing' AND id=<ID>"
 ```
 
 ## Permission Denied Errors
 
 ```bash
-# Check ownership of job queue directory
+# Check ownership of runtime directory
 ls -la /srv/www/wordpress/wp-content/metamanager-jobs/
 
 # Fix ownership
@@ -53,18 +57,19 @@ sudo systemctl restart metamanager-compress-daemon
 
 ```bash
 # Check if all tools are installed
-which jpegtran optipng cwebp ffmpeg exiftool jq inotifywait
+which jpegtran optipng cwebp avifenc ffmpeg exiftool jq
 
 # Install missing dependencies
-sudo apt install libjpeg-turbo-progs optipng webp ffmpeg libimage-exiftool-perl jq inotify-tools
+sudo apt install libjpeg-turbo-progs optipng webp ffmpeg libimage-exiftool-perl jq
 ```
 
 ## Daemon Not Processing New Jobs
 
 1. Check if daemon is running: `systemctl status metamanager-compress-daemon`
-2. Check if job directory exists: `ls -la /srv/www/wordpress/wp-content/metamanager-jobs/compress/`
-3. Check if daemon is watching: `journalctl -u metamanager-compress-daemon -f`
-4. Restart daemon: `sudo systemctl restart metamanager-compress-daemon`
+2. Check queue status: `wp metamanager queue status`
+3. Check daemon logs: `journalctl -u metamanager-compress-daemon -f`
+4. Check for pending jobs: `wp metamanager queue status`
+5. Restart daemon: `sudo systemctl restart metamanager-compress-daemon`
 
 ## Plugin Can't Detect Daemon Version
 

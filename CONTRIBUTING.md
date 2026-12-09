@@ -50,7 +50,7 @@ The `VERSION` file at `/usr/local/lib/metamanager/VERSION` must stay in sync wit
 
 Daemon updates reach servers via OS apt inside the GCM maintenance window; the
 server's apt channel (test/stable) decides which version installs. The plugin's
-`MM_Daemon_Updater` only displays the installed version — it never triggers
+`MM_Status` only displays the installed version — it never triggers
 updates. See `JOB_QUEUE_SPEC.md` for the plugin↔daemon contract.
 =======
 >>>>>>> Stashed changes

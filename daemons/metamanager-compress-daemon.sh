@@ -2,7 +2,7 @@
 # =============================================================================
 # Metamanager — Lossless Image Compression Daemon
 #
-# Watches the compress job queue using inotifywait and compresses images using:
+# Polls the compress job queue database and compresses images using:
 #   - jpegtran  for JPEG  (lossless, no re-encoding)
 #   - optipng   for PNG   (lossless, deflate re-compression only)
 #
@@ -24,7 +24,7 @@ if (( BASH_VERSINFO[0] < 5 )); then
 fi
 
 # --- Require runtime dependencies ---
-for tool in jq inotifywait; do
+for tool in jq; do
     if ! command -v "${tool}" &>/dev/null; then
         echo "ERROR: required tool '${tool}' not found in PATH. Install it and restart." >&2
         exit 1

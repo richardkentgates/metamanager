@@ -7,6 +7,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- WebP daemon now runs the same queue protocol as the compression and
+  metadata daemons: WP-CLI invocations go through one shared `mm_wp` path
+  that runs as the WordPress user (derived from the wp-content owner),
+  claim runs through `MM_DB::claim_next_job()`, and nothing is swallowed
+  (`2>/dev/null` removed). The webp service unit matches its sibling units
+  (`User=www-data`, full hardening) instead of `User=root`, so the install
+  script's `User=` substitution works for it like the others.
+
 ## [2.3.0] — 2026-07-07
 
 ### Added

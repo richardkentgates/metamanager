@@ -139,7 +139,7 @@ sudo apt update && sudo apt install metamanager
 
 ## Phase 1: Create New Plugin Repo ✅
 
-- [x] 1.1 Create `/home/richard/Public/Projects/metamanager-plugin/`
+- [x] 1.1 Create the metamanager-plugin directory
 - [x] 1.2 `git init` in new directory
 - [x] 1.3 Create GitHub repo `richardkentgates/metamanager-plugin`
 - [x] 1.4 Add remote and push initial commit
@@ -435,7 +435,7 @@ UFW (static rules)              Dynamic layer (iptables under UFW)
 ## Phase 10: CI/CD — Server Repo Build + Apt Push
 
 - [ ] 10.1 Update `.github/workflows/build-deb.yml` — add upload step
-- [ ] 10.2 Add GitHub secrets: `APT_SSH_KEY`, `APT_HOST`, `APT_USER`, `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`
+- [ ] 10.2 Add GitHub secrets (see KEY-MANAGEMENT.md for names)
 - [ ] 10.3 `test` branch: build .deb, SCP to `pool/`, regenerate `test/Packages`
 - [ ] 10.4 `v*` tag: build .deb, SCP to `pool/`, regenerate `stable/Packages`, sign Release
 - [ ] 10.5 Test: push to test branch, verify .deb appears in apt repo

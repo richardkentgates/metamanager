@@ -12,7 +12,7 @@ Support follows the repo README (tested environments):
 
 Both paths install the daemons to `/usr/local/bin/` with systemd units, plus
 the OS dependencies (ExifTool, jpegtran, optipng, cwebp, ffmpeg, jq,
-inotify-tools). The WordPress plugin is installed separately.
+jq). The WordPress plugin is installed separately.
 
 Full steps, requirements, and verification: see [`README.md`](../README.md)
 (Quick Install, Requirements, Manual Install).

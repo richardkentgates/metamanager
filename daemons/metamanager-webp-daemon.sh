@@ -28,7 +28,7 @@ if (( BASH_VERSINFO[0] < 5 )); then
 fi
 
 # --- Require runtime dependencies ---
-for tool in jq inotifywait; do
+for tool in jq; do
     if ! command -v "${tool}" &>/dev/null; then
         echo "ERROR: required tool '${tool}' not found in PATH. Install it and restart." >&2
         exit 1
@@ -161,15 +161,10 @@ register_webp_attachment() {
         return 1
     fi
 
-    local wp_cmd=( wp --path="${wp_root}" )
-    if [[ "$(id -un)" != "www-data" ]]; then
-        wp_cmd=( sudo -u www-data wp --path="${wp_root}" )
-    fi
-
-    log "REGISTER-CMD: ${wp_cmd[*]} eval-file ${register_script} ${attachment_id} ${webp_path}"
+    log "REGISTER-CMD: wp --path=${wp_root} eval-file ${register_script} ${attachment_id} ${webp_path}"
 
     local register_output
-    register_output=$("${wp_cmd[@]}" eval-file "${register_script}" "${attachment_id}" "${webp_path}" 2>&1) || {
+    register_output=$(mm_wp eval-file "${register_script}" "${attachment_id}" "${webp_path}" 2>&1) || {
         local exit_code=$?
         log "REGISTER-FAIL: exit=${exit_code} output=${register_output:0:500}"
         return 1
@@ -178,12 +173,8 @@ register_webp_attachment() {
     log "REGISTER-OK: output=${register_output:0:200}"
 
     # Verify the attachment actually exists in DB.
-    local verify_cmd=( wp --path="${wp_root}" eval "echo (get_post(get_children(['post_parent'=>${attachment_id},'post_type'=>'attachment','post_mime_type'=>'image/webp','numberposts'=>1]) ? array_keys(get_children(['post_parent'=>${attachment_id},'post_type'=>'attachment','post_mime_type'=>'image/webp','numberposts'=>1]))[0] : 0) ? 'ATTACHMENT-EXISTS' : 'ATTACHMENT-MISSING');" )
-    if [[ "$(id -un)" != "www-data" ]]; then
-        verify_cmd=( sudo -u www-data "${verify_cmd[@]}" )
-    fi
     local verify_output
-    verify_output=$("${verify_cmd[@]}" 2>&1) || verify_output="VERIFY-COMMAND-FAILED"
+    verify_output=$(mm_wp eval "echo (get_post(get_children(['post_parent'=>${attachment_id},'post_type'=>'attachment','post_mime_type'=>'image/webp','numberposts'=>1]) ? array_keys(get_children(['post_parent'=>${attachment_id},'post_type'=>'attachment','post_mime_type'=>'image/webp','numberposts'=>1]))[0] : 0) ? 'ATTACHMENT-EXISTS' : 'ATTACHMENT-MISSING');" 2>&1) || verify_output="VERIFY-COMMAND-FAILED"
     log "REGISTER-VERIFY: ${verify_output}"
 }
 
