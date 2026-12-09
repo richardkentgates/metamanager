@@ -1,3 +1,8 @@
+metamanager (2.4.120-1) unstable; urgency=medium
+
+  * Auto-incremented version from 2.4.119 to 2.4.120.
+
+ -- github-actions[bot] <github-actions[bot]@users.noreply.github.com>  Wed, 09 Dec 2026 18:09:16 +0000
 metamanager (2.4.119-1) unstable; urgency=medium
 
   * Auto-incremented version from 2.4.118 to 2.4.119.
