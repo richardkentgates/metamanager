@@ -19,6 +19,29 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [${DAEMON_TAG}] $*" >> "${LOG_FILE}"
 }
 
+# --- WP-CLI invocation: always the WordPress user ---
+# WordPress work (queue queries, job rows, attachment registration) runs as
+# the owner of wp-content — never as the daemon's own user and never as
+# root. WP-CLI refuses to run as root, and a daemon running as root must
+# not write WordPress-owned rows. The owner is derived from the filesystem,
+# the same source metamanager-install.sh uses for the service User=.
+# OS work (cwebp, jpegtran, exiftool, chown) stays with the daemon user.
+#
+# stdout is returned to the caller; stderr is appended to the daemon log —
+# errors are recorded, never discarded.
+mm_wp() {
+    local wp_user
+    wp_user="$(stat -c '%U' "${WP_ROOT}/wp-content" 2>/dev/null)"
+    if [[ -z "${wp_user}" || "${wp_user}" == "root" ]]; then
+        wp_user="www-data"
+    fi
+    if [[ "$(id -un)" == "${wp_user}" ]]; then
+        wp --path="${WP_ROOT}" "$@" 2>>"${LOG_FILE}"
+    else
+        sudo -u "${wp_user}" wp --path="${WP_ROOT}" "$@" 2>>"${LOG_FILE}"
+    fi
+}
+
 # --- Write daemon status to status.json for WordPress to read ---
 # Atomic write: .tmp then mv so PHP never reads a partial file.
 write_status() {
@@ -89,7 +112,7 @@ mxroute_pending_count() {
         return 0
     fi
     command -v wp >/dev/null 2>&1 || { echo 0; return 0; }
-    count=$(sudo -u www-data wp --path="${wp_root}" mxroute queue count 2>/dev/null | tr -d '[:space:]')
+    count=$(mm_wp mxroute queue count 2>/dev/null | tr -d '[:space:]')
     if [[ "${count}" =~ ^[0-9]+$ ]]; then
         echo "${count}"
         return 0
@@ -185,11 +208,16 @@ gate_calculate_concurrency() {
 # DB is the single source of truth. No file queues.
 
 # Claim and process a single job from the DB for the given job type.
+# Shared by webp, compression, and metadata — one queue protocol.
+# WP-CLI runs as the WordPress user (mm_wp), the same as every other daemon.
 # Returns 0 if a job was processed, 1 if queue is empty.
 claim_and_process() {
     local job_type="$1"
     local job_json
-    job_json=$(wp --path="${WP_ROOT}" eval "global \$wpdb; \$t = MM_DB::table_for('${job_type}'); \$r = \$wpdb->get_row(\$wpdb->prepare('SELECT * FROM %i WHERE status = \\'pending\\' ORDER BY submitted_at ASC, id ASC LIMIT 1', \$t), ARRAY_A); if (\$r) { \$wpdb->query(\$wpdb->prepare('UPDATE %i SET status = \\'processing\\' WHERE id = %d AND status = \\'pending\\'', \$t, \$r['id'])); echo json_encode(\$r); }" 2>/dev/null)
+    job_json=$(mm_wp eval "echo json_encode( MM_DB::claim_next_job( '${job_type}' ) );" 2>>"${LOG_FILE}") || {
+        log "ERROR: WP-CLI claim query failed for ${job_type}"
+        return 1
+    }
 
     if [[ -z "${job_json}" || "${job_json}" == "null" ]]; then
         return 1
@@ -238,7 +266,11 @@ finish_job_db() {
     local job_id="$2"
     local status="$3"
     local details="${4:-}"
-    wp --path="${WP_ROOT}" eval "MM_DB::finish_job('${job_type}', ${job_id}, '${status}', addslashes('${details}'));" 2>/dev/null || true
+    mm_wp eval "MM_DB::finish_job('${job_type}', ${job_id}, '${status}', addslashes('${details}'));" >/dev/null 2>>"${LOG_FILE}" || {
+        log "ERROR: WP-CLI finish_job failed for ${job_type}#${job_id}"
+        return 1
+    }
+    return 0
 }
 
 # --- Drain jobs queued while daemon was offline ---
@@ -262,7 +294,7 @@ run_main_loop() {
         if claim_and_process "${job_type}"; then
             idle_count=0
             local qdepth
-            qdepth=$(wp --path="${WP_ROOT}" eval "echo MM_DB::count_by_status('${job_type}', 'pending');" 2>/dev/null || echo 0)
+            qdepth=$(mm_wp eval "echo MM_DB::count_by_status('${job_type}', 'pending');" 2>>"${LOG_FILE}" || echo 0)
             write_status "${qdepth}" "$(date '+%Y-%m-%d %H:%M:%S')"
         else
             idle_count=$(( idle_count + 1 ))

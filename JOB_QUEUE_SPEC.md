@@ -77,6 +77,7 @@ written onto every job type; the daemons read only what they need.
 | `bulk_site_info` | Bulk site-info (Publisher/Website) embed |
 | `batch_apply` | Batch-apply admin action |
 | `scan` | Library scan (admin / CLI) |
+| `media_processing` | Media Processing page operation buttons |
 | `rest_api` | REST endpoints |
 | `cli` | WP-CLI commands |
 | `manual` | Per-item "compress now" from the job dashboard |
@@ -135,9 +136,10 @@ Tool invocation (as run; all under `timeout 120`):
 
 ### 1b. WebP Generation Job (`wp_mm_webp_queue`, `job_type: "webp"`)
 
-Queued alongside compression jobs for JPEG/PNG images at upload time
-(`MM_Job_Queue::on_upload` queues `compress+webp` for images) and by
-`wp metamanager generate_webp all` for backfill. Same envelope as compression.
+Queued ONLY from the Media Processing page (MetaManager → Media Processing →
+Generate WebP → `MM_Media_Service::generate_webp()`), which writes one
+full-size job per JPEG/PNG. Uploads, compress, and scan never queue WebP
+generation. Same envelope as compression.
 
 ```json
 {
@@ -147,14 +149,14 @@ Queued alongside compression jobs for JPEG/PNG images at upload time
   "file_path": "/srv/www/wordpress/wp-content/uploads/2026/03/photo.jpg",
   "size": "full",
   "dimensions": "3000x2000",
-  "submitted_at": "2026-11-23 00:00:00",
+  "submitted_at": "2026-12-09 16:00:00",
   "optimize_level": 2,
   "metadata": {},
-  "trigger": "upload"
+  "trigger": "media_processing"
 }
 ```
 
-Consumed keys: `file_path`, `attachment_id`, `size`. Tool: `cwebp -quiet -q 80 -o <file>.webp -- <file>`. After generation: `exiftool -tagsFromFile <original>` copies metadata to the WebP; permissions matched to original. Result includes `webp_path` key. The plugin registers the WebP as a WP attachment with post meta copied from the original (`mm_register_webp_attachment`).
+Consumed keys: `file_path`, `attachment_id`, `size`. Tool: `cwebp -quiet -q 80 -o <file>.webp -- <file>`. After generation: `exiftool -tagsFromFile <original>` copies metadata to the WebP; permissions matched to original. Result includes `webp_path` key. The plugin registers the WebP as a WP attachment with post meta copied from the original (`mm_register_webp_attachment`) — a child attachment in the library; content is never rewritten.
 
 ### 2. Metadata Embedding Job (`wp_mm_meta_queue`, `job_type: "metadata"`)
 
